@@ -1,0 +1,4 @@
+[project]
+name = "huvuf"
+version = "0.1.0"
+description = "Iptc caption checks for image metadata (python, single file, no dependencies)"
