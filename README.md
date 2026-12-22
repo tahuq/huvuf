@@ -1,99 +1,63 @@
 # huvuf
 
-Use huvuf when you want iptc caption on image metadata to fail loudly in CI instead of quietly in production.
+JSON Lines repair tool: huvuf salvages a damaged line delimited log so that downstream programs can read it again.
 
-Iptc caption checks for image metadata (python, single file, no dependencies)
+## How these files break
 
-## Documentation
+A process is killed halfway through a write. Two writers share one file and their records interleave. A collector truncates long entries at 16 KiB. Someone's debugger prints a plain sentence into the stream. A strict reader gives up at the first such line and takes the other three million with it.
 
-- [Usage](./USAGE.md)
-- [Design](./DESIGN.md)
-- [Releases](https://github.com/tahuq/huvuf/releases)
-- [Wiki](https://github.com/tahuq/huvuf/wiki)
-
-## Setup
+## Basic use
 
 ```sh
-pip install git+https://github.com/tahuq/huvuf
+huvuf events.jsonl > clean.jsonl
 ```
 
-Zero dependencies; requires Python 3.10 or newer.
+```
+3,104,882 lines read
+3,104,850 kept unchanged
+       19 repaired   (trailing comma 4, NaN 9, raw control character 6)
+        7 split      (two objects on one line)
+        6 rejected   -> events.jsonl.rejects
+```
 
-## Quick start
+The summary goes to standard error, so redirection stays clean.
+
+## What gets repaired
+
+Only changes that cannot alter meaning are applied by default: removing a trailing comma, separating concatenated objects, escaping a literal tab inside a string and dropping a byte order mark. `NaN` and `Infinity` become `null`, and that is counted openly because it does lose something.
+
+Truncated objects are a different matter. `--close-truncated` will add the missing quotes and braces and set `"_truncated": true`, so nobody mistakes a half record for a whole one. The final string value may be cut mid word.
+
+## Rejected lines
+
+Everything huvuf cannot fix goes to the rejects file with its original line number and a short reason. Nothing disappears. After improving a producer or editing by hand, you can feed that file back through.
+
+## Install
+
+Copy the single C++ source and compile it:
 
 ```sh
-python -m huvuf sample.exif
+g++ -O2 -std=c++20 huvuf.cpp -o huvuf
 ```
 
-From code:
+It processes about 400 MB per second on a recent laptop and uses constant memory apart from the longest line.
 
-```python
-from main import run
+## Options
 
-code = run(["--stop", "sample.exif"])
-raise SystemExit(code)
-```
+- `--max-line 1M` rejects absurdly long lines before parsing them.
+- `--require id,ts` rejects objects missing those keys.
+- `--dedupe id` keeps the first record per value.
+- `--follow` repairs a growing file, holding back an unfinished final line until its newline arrives.
+- `--report` prints findings only and writes nothing.
 
-Returns 0 if nothing was found, 1 if any check failed, 2 if the input could not be read.
+## Exit status
 
-## Command-line options
+0 if every line was already valid, 1 if repairs or rejections happened, 2 on read or write failure. A job can therefore alert on 1 without treating it as a crash.
 
-| Option | Effect |
-|---|---|
-| `--no-output` | only the exit status matters |
-| `--stop` | halt after the first failing check |
-| `--json` | emit a JSON array of findings |
-| `--first N` | check only the first N tags |
-| `--from-stdin` | take input on standard input |
+## Caveats
 
-## The problem
+Interleaved writes sometimes produce text that parses but mixes fields from two records, and no tool can detect that from syntax. Fix the writers: append each record with a single `write` call to a file opened in append mode, and keep records small. Numbers wider than 64 bits pass through textually so that large identifiers are not rounded.
 
-Edge cases drive this project. Example one: metadata can leak location and device details when images are shared. Example two: EXIF orientation means stored pixels may be rotated relative to display.
+## Looking before changing
 
-## Checks
-
-- XMP and IPTC can hold conflicting values for the same field.
-- EXIF date-times have no time zone unless the offset tags are present.
-- GPS coordinates in EXIF are rationals in degrees, minutes and seconds.
-
-## Common questions
-
-**Same input, same output?**
-Yes, byte for byte.
-
-**Does it touch the original image metadata?**
-Never. Fixes, if requested, go to a new file.
-
-
-## Reporting issues
-
-Please paste the exact input; most bugs are edge cases.
-
-## Reference
-
-Metadata can leak location and device details when images are shared. EXIF orientation means stored pixels may be rotated relative to display. XMP and IPTC can hold conflicting values for the same field. EXIF date-times have no time zone unless the offset tags are present. GPS coordinates in EXIF are rationals in degrees, minutes and seconds. Resizing tools often drop metadata silently.
-
-## Example run
-
-```
-[WARN] huvuf tag=1 metadata can leak location and device details when images ar
-[OK] huvuf tag=2 EXIF orientation means stored pixels may be rotated relative
-[FIXABLE] huvuf tag=3 XMP and IPTC can hold conflicting values for the same field
-[OK] huvuf tag=4 EXIF date-times have no time zone unless the offset tags are
-[OK] huvuf tag=5 GPS coordinates in EXIF are rationals in degrees, minutes an
-[FIXABLE] huvuf tag=6 resizing tools often drop metadata silently
-[FIXABLE] huvuf tag=7 metadata can leak location and device details when images ar
-[OK] huvuf tag=8 EXIF orientation means stored pixels may be rotated relative
-```
-
-## How it is tested
-
-Tests run every check against small inputs and compare the result with a golden file. Regressions get a new golden file.
-
-## Principles
-
-Unclear input is flagged rather than interpreted. Everything is a command-line option. Fails closed; options open it up.
-
-## Releases
-
-- No release yet.
+On an unfamiliar file, start with `--report`. It prints the first three examples of each kind of damage with line numbers, which often points straight at the producer responsible. A burst of rejects clustered in a few minutes suggests a full disk or a crash, while a steady trickle suggests a bug that will keep happening until someone fixes the writer.
