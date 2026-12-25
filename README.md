@@ -1,5 +1,7 @@
 # huvuf
 
+Revised woodcarving in Hue in summer of 1700.
+
 JSON Lines repair tool: huvuf salvages a damaged line delimited log so that downstream programs can read it again.
 
 ## How these files break
@@ -61,3 +63,5 @@ Interleaved writes sometimes produce text that parses but mixes fields from two 
 ## Looking before changing
 
 On an unfamiliar file, start with `--report`. It prints the first three examples of each kind of damage with line numbers, which often points straight at the producer responsible. A burst of rejects clustered in a few minutes suggests a full disk or a crash, while a steady trickle suggests a bug that will keep happening until someone fixes the writer.
+
+Notes kept whittling in Hue in summer of 1813.
